@@ -328,4 +328,64 @@ describe("ChatInputLlmProfilePicker", () => {
       screen.queryByTestId("chat-input-llm-profile-popover"),
     ).not.toBeInTheDocument();
   });
+
+  it("clamps the home combined chooser inside phone viewports and re-clamps on resize", () => {
+    useOptionalConversationIdMock.mockReturnValue({ conversationId: null });
+    const originalInnerWidth = window.innerWidth;
+
+    try {
+      window.innerWidth = 390;
+      renderWithProviders(<ChatInputLlmProfilePicker />);
+      const trigger = screen.getByTestId("chat-input-llm-profile");
+      const triggerRect = vi
+        .spyOn(trigger, "getBoundingClientRect")
+        .mockReturnValue({ top: 500, left: 68 } as DOMRect);
+
+      const originalGetBoundingClientRect =
+        HTMLElement.prototype.getBoundingClientRect;
+      const protoRect = vi
+        .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+        .mockImplementation(function mockRect(this: HTMLElement) {
+          if (this === trigger) {
+            return { top: 500, left: 68, width: 100, height: 28 } as DOMRect;
+          }
+          if (this.dataset?.testid === "chat-input-llm-profile-popover") {
+            const width =
+              window.innerWidth === 320
+                ? 288
+                : window.innerWidth === 390
+                  ? 358
+                  : 704;
+            return { top: 200, left: 68, width, height: 230 } as DOMRect;
+          }
+          return originalGetBoundingClientRect.call(this);
+        });
+
+      fireEvent.click(trigger);
+      const popover = screen.getByTestId("chat-input-llm-profile-popover");
+      // At 390px, 68 + 358 = 426 overflows; clamped right edge 382 => left 24 => offset -44px.
+      expect(
+        popover.style.getPropertyValue("--home-profile-picker-offset-x"),
+      ).toBe("-44px");
+
+      // Resize to wide desktop (1440px): 68 + 704 = 772 <= 1432 => stays anchored at 0px.
+      window.innerWidth = 1440;
+      act(() => window.dispatchEvent(new Event("resize")));
+      expect(
+        popover.style.getPropertyValue("--home-profile-picker-offset-x"),
+      ).toBe("0px");
+
+      // Resize down to 320px: 68 + 288 = 356 overflows; clamped right edge 312 => left 24 => offset -44px.
+      window.innerWidth = 320;
+      act(() => window.dispatchEvent(new Event("resize")));
+      expect(
+        popover.style.getPropertyValue("--home-profile-picker-offset-x"),
+      ).toBe("-44px");
+
+      protoRect.mockRestore();
+      triggerRect.mockRestore();
+    } finally {
+      window.innerWidth = originalInnerWidth;
+    }
+  });
 });

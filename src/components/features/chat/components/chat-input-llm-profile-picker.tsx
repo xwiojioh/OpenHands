@@ -402,36 +402,69 @@ export function ChatInputLlmProfilePicker({
   const [isPopoverOpen, setIsPopoverOpen] = React.useState(false);
   const triggerRef = React.useRef<HTMLButtonElement>(null);
   const [popoverMaxHeight, setPopoverMaxHeight] = React.useState<number>();
+  const [popoverOffsetX, setPopoverOffsetX] = React.useState<number>();
   const popoverRef = useClickOutsideElement<HTMLUListElement>(
     () => setIsPopoverOpen(false),
     triggerRef,
   );
   useCloseOnEscape(isPopoverOpen, () => setIsPopoverOpen(false), triggerRef);
+  const isHomePicker =
+    agentProfileState.isAvailable &&
+    !conversationId &&
+    !onAddProfileToConversation;
 
   React.useLayoutEffect(() => {
     if (!isPopoverOpen) return undefined;
+    const VIEWPORT_GUTTER_PX = 8;
     const measureAvailableSpace = () => {
       const trigger = triggerRef.current;
       if (!trigger) return;
+      const triggerRect = trigger.getBoundingClientRect();
       // Leave room for the menu margin and an 8px viewport gutter.
       setPopoverMaxHeight(
-        Math.max(
-          0,
-          Math.min(
-            window.innerHeight * 0.6,
-            trigger.getBoundingClientRect().top - 16,
-          ),
-        ),
+        Math.max(0, Math.min(window.innerHeight * 0.6, triggerRect.top - 16)),
       );
+
+      const popover = popoverRef.current;
+      if (!isHomePicker || !popover) {
+        setPopoverOffsetX(undefined);
+        return;
+      }
+      const viewportWidth =
+        document.documentElement.clientWidth || window.innerWidth;
+      const popoverWidth = popover.getBoundingClientRect().width;
+      const anchorLeft = triggerRect.left;
+      const maxLeft = Math.max(
+        VIEWPORT_GUTTER_PX,
+        viewportWidth - VIEWPORT_GUTTER_PX - popoverWidth,
+      );
+      const clampedLeft = Math.min(
+        Math.max(anchorLeft, VIEWPORT_GUTTER_PX),
+        maxLeft,
+      );
+      setPopoverOffsetX(clampedLeft - anchorLeft);
     };
     measureAvailableSpace();
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(measureAvailableSpace);
+    if (observer) {
+      if (triggerRef.current) {
+        observer.observe(triggerRef.current);
+        const layoutContainer = triggerRef.current.closest("main");
+        if (layoutContainer) observer.observe(layoutContainer);
+      }
+      if (popoverRef.current) observer.observe(popoverRef.current);
+    }
     window.addEventListener("resize", measureAvailableSpace);
     window.addEventListener("scroll", measureAvailableSpace, true);
     return () => {
+      observer?.disconnect();
       window.removeEventListener("resize", measureAvailableSpace);
       window.removeEventListener("scroll", measureAvailableSpace, true);
     };
-  }, [isPopoverOpen]);
+  }, [isHomePicker, isPopoverOpen, popoverRef]);
 
   // No LLM profiles yet (or the agent-server lacks the surface): stay out of
   // the way unless this conversation can add profiles through its router.
@@ -440,10 +473,6 @@ export function ChatInputLlmProfilePicker({
   }
 
   const label = currentProfileName ?? t(I18nKey.LLM$SELECT_MODEL_PLACEHOLDER);
-  const isHomePicker =
-    agentProfileState.isAvailable &&
-    !conversationId &&
-    !onAddProfileToConversation;
   const currentAgentProfileName = isHomePicker
     ? agentProfileState.currentProfileName
     : null;
@@ -497,10 +526,14 @@ export function ChatInputLlmProfilePicker({
                 popoverMaxHeight === undefined
                   ? undefined
                   : `${popoverMaxHeight}px`,
+              "--home-profile-picker-offset-x":
+                popoverOffsetX === undefined
+                  ? undefined
+                  : `${popoverOffsetX}px`,
             } as React.CSSProperties
           }
           position="top"
-          alignment="left"
+          alignment={isHomePicker ? "none" : "left"}
           spacing="none"
           className={cn(
             "z-60 mb-2 min-w-50",
