@@ -37,17 +37,31 @@ interface UseAutomationRunsOptions {
   enabled?: boolean;
 }
 
+export function buildAutomationRunsQueryKey(
+  id: string,
+  pagination: { limit: number; offset: number },
+  backendId: string,
+  orgId: string | null,
+) {
+  return [
+    ...AUTOMATION_RUNS_QUERY_KEY,
+    id,
+    pagination,
+    backendId,
+    orgId,
+  ] as const;
+}
+
 export function useAutomationRuns(options: UseAutomationRunsOptions) {
   const { id, limit = 20, offset = 0, enabled = true } = options;
   const active = useActiveBackend();
   return useQuery({
-    queryKey: [
-      ...AUTOMATION_RUNS_QUERY_KEY,
+    queryKey: buildAutomationRunsQueryKey(
       id,
       { limit, offset },
       active.backend.id,
       active.orgId,
-    ],
+    ),
     queryFn: () => AutomationService.getAutomationRuns(id, limit, offset),
     staleTime: 60 * 1000,
     enabled: !!id && enabled,

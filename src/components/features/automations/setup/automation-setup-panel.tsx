@@ -15,6 +15,7 @@ import type {
   AutomationUpdate,
   Automation,
   AutomationRun,
+  AutomationRunsResponse,
   AutomationVisibility,
 } from "#/types/automation";
 import {
@@ -123,7 +124,12 @@ import {
   useFactoriesSupported,
 } from "#/hooks/query/use-factories";
 import { useActiveBackend } from "#/contexts/active-backend-context";
-import { AUTOMATION_DETAIL_QUERY_KEY } from "#/hooks/query/use-automation-detail";
+import {
+  AUTOMATION_DETAIL_QUERY_KEY,
+  AUTOMATION_RUNS_QUERY_KEY,
+  buildAutomationRunsQueryKey,
+  useAutomationRuns,
+} from "#/hooks/query/use-automation-detail";
 import {
   AUTOMATIONS_QUERY_KEY,
   invalidateAutomationLists,
@@ -728,6 +734,7 @@ function frequencyLabelKey(frequency: Frequency): I18nKey {
 
 /** Marks a field the agent filled in. */
 const AGENT_FILLED_MARK = "✦";
+const DRAFT_RUNS_PAGINATION = { limit: 10, offset: 0 } as const;
 
 // The form fields each setup section holds, for its "Filled by" note.
 const TRIGGER_SECTION_FIELDS: readonly AutomationSetupField[] = [
@@ -857,7 +864,16 @@ export function AutomationSetupPanel({
   // the agent streams into, and the server row is the persisted source of truth.
   const [serverDraft, setServerDraft] =
     useState<AutomationDraftApiResponse | null>(null);
-  const [draftRuns, setDraftRuns] = useState<AutomationRun[]>([]);
+  const draftAutomationId = serverDraft?.materializedAutomationId ?? "";
+  const draftRunsOwnerId =
+    draftAutomationId || (serverDraft ? `draft:${serverDraft.id}` : "");
+  const draftRunsQuery = useAutomationRuns({
+    id: draftRunsOwnerId,
+    limit: DRAFT_RUNS_PAGINATION.limit,
+    offset: DRAFT_RUNS_PAGINATION.offset,
+    enabled: Boolean(draftAutomationId),
+  });
+  const draftRuns = draftRunsQuery.data?.runs ?? [];
   const [isViewingDraftRuns, setIsViewingDraftRuns] = useState(false);
   const [isHydratingServerDraft, setIsHydratingServerDraft] = useState(false);
   const [saveState, setSaveState] = useState<
@@ -1098,13 +1114,11 @@ export function AutomationSetupPanel({
         if (restoredSession?.serverDraftId === saved.id) {
           keptRestoredFormRef.current = true;
           setServerDraft(saved);
-          setDraftRuns([]);
           setSavedDraftRequestKey(restoredSession.savedDraftRequestKey ?? null);
           return;
         }
         const nextForm = formFromServerDraft(saved, buildInitialForm(draft));
         setServerDraft(saved);
-        setDraftRuns([]);
         setForm(nextForm);
         saveDraftInFormSession(saved, nextForm);
       })
@@ -1947,19 +1961,39 @@ export function AutomationSetupPanel({
           })
         : await AutomationService.dispatchServerDraft(saved.id);
       const materializedAutomationId =
-        typeof (run as unknown as Record<string, unknown>).automation_id ===
-        "string"
-          ? String((run as unknown as Record<string, unknown>).automation_id)
+        typeof run.automation_id === "string"
+          ? run.automation_id
           : saved.materializedAutomationId;
+      const nextOwnerId = materializedAutomationId || `draft:${saved.id}`;
+      queryClient.setQueryData<AutomationRunsResponse>(
+        buildAutomationRunsQueryKey(
+          nextOwnerId,
+          DRAFT_RUNS_PAGINATION,
+          backend.id,
+          orgId,
+        ),
+        (previous) => {
+          const existingRuns = previous?.runs ?? [];
+          const alreadyPresent = existingRuns.some(
+            (existing) => existing.id === run.id,
+          );
+          return {
+            ...previous,
+            runs: [
+              run,
+              ...existingRuns.filter((existing) => existing.id !== run.id),
+            ].slice(0, DRAFT_RUNS_PAGINATION.limit),
+            total:
+              (previous?.total ?? existingRuns.length) +
+              (alreadyPresent ? 0 : 1),
+          };
+        },
+      );
       setServerDraft({
         ...saved,
         materializedAutomationId,
         lastTestRunId: run.id,
       });
-      setDraftRuns((previous) => [
-        run,
-        ...previous.filter((existing) => existing.id !== run.id),
-      ]);
       setStatusMessage({
         kind: "success",
         text: t(I18nKey.AUTOMATION_SETUP$TEST_DISPATCHED),
@@ -2046,27 +2080,6 @@ export function AutomationSetupPanel({
       setIsSubmitting(false);
     }
   };
-
-  useEffect(() => {
-    const automationId = serverDraft?.materializedAutomationId;
-    if (!automationId) {
-      setDraftRuns([]);
-      return undefined;
-    }
-
-    let cancelled = false;
-    AutomationService.listAutomationRuns(automationId, { limit: 10, offset: 0 })
-      .then((response) => {
-        if (!cancelled && response.runs.length > 0) setDraftRuns(response.runs);
-      })
-      .catch(() => {
-        if (!cancelled) setDraftRuns((previous) => previous);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [serverDraft?.materializedAutomationId]);
 
   const saveStateLabel = () => {
     if (saveState === "saving") return t(I18nKey.AUTOMATION_SETUP$SAVING);
@@ -2166,12 +2179,10 @@ export function AutomationSetupPanel({
   const handleTestExisting = async () => {
     setIsSubmitting(true);
     try {
-      const run =
-        await AutomationService.dispatchAutomation(editingAutomationId);
-      setDraftRuns((previous) => [
-        run,
-        ...previous.filter((existing) => existing.id !== run.id),
-      ]);
+      await AutomationService.dispatchAutomation(editingAutomationId);
+      queryClient.invalidateQueries({
+        queryKey: [...AUTOMATION_RUNS_QUERY_KEY, editingAutomationId],
+      });
       setStatusMessage({
         kind: "success",
         text: t(I18nKey.AUTOMATION_SETUP$TEST_DISPATCHED),

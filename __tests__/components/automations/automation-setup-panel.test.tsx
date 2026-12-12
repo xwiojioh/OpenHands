@@ -175,6 +175,7 @@ vi.mock("#/api/automation-service/automation-service.api", () => ({
     getServerDraft: vi.fn(),
     deleteServerDraft: vi.fn(),
     listServerDrafts: vi.fn(),
+    getAutomationRuns: vi.fn().mockResolvedValue({ runs: [], total: 0 }),
     listAutomationRuns: vi.fn().mockResolvedValue({ runs: [], total: 0 }),
     dispatchServerDraft: vi.fn(),
     dispatchAutomation: vi.fn(),
@@ -413,6 +414,14 @@ describe("AutomationSetupPanel", () => {
       data: null,
       isLoading: false,
     } as never);
+    vi.mocked(AutomationService.getAutomationRuns).mockResolvedValue({
+      runs: [],
+      total: 0,
+    });
+    vi.mocked(AutomationService.listAutomationRuns).mockResolvedValue({
+      runs: [],
+      total: 0,
+    });
     vi.mocked(AutomationService.supportsAutomationDrafts).mockReturnValue(
       false,
     );
@@ -2471,6 +2480,14 @@ describe("AutomationSetupPanel", () => {
     it("shows the service's factory error next to the picker", async () => {
       // Arrange
       const user = userEvent.setup();
+      vi.mocked(AutomationService.getAutomationRuns).mockResolvedValue({
+        runs: [],
+        total: 0,
+      });
+      vi.mocked(AutomationService.listAutomationRuns).mockResolvedValue({
+        runs: [],
+        total: 0,
+      });
       vi.mocked(AutomationService.supportsAutomationDrafts).mockReturnValue(
         true,
       );
@@ -3301,6 +3318,14 @@ describe("AutomationSetupPanel", () => {
     };
 
     beforeEach(() => {
+      vi.mocked(AutomationService.getAutomationRuns).mockResolvedValue({
+        runs: [],
+        total: 0,
+      });
+      vi.mocked(AutomationService.listAutomationRuns).mockResolvedValue({
+        runs: [],
+        total: 0,
+      });
       vi.mocked(AutomationService.supportsAutomationDrafts).mockReturnValue(
         true,
       );
@@ -4110,6 +4135,148 @@ describe("AutomationSetupPanel", () => {
       ).not.toBeInTheDocument();
       expect(mockNavigate).not.toHaveBeenCalledWith(
         "/conversations/conv-run-1",
+      );
+    });
+
+    it("polls an in-flight draft test run until COMPLETED, stops polling, and preserves terminal status across Back and View test runs", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      mockSavedDraftEcho();
+      vi.mocked(AutomationService.dispatchServerDraft).mockResolvedValue({
+        id: "run-1",
+        automation_id: "auto-draft-1",
+        status: "PENDING" as never,
+        conversation_id: null,
+        bash_command_id: null,
+        error_detail: null,
+        started_at: "2026-01-01T00:00:00.000Z",
+        completed_at: null,
+      });
+      vi.mocked(AutomationService.getAutomationRuns).mockResolvedValue({
+        runs: [
+          {
+            id: "run-1",
+            automation_id: "auto-draft-1",
+            status: "COMPLETED" as never,
+            conversation_id: null,
+            bash_command_id: "cmd-1",
+            error_detail: null,
+            started_at: "2026-01-01T00:00:00.000Z",
+            completed_at: "2026-01-01T00:00:01.000Z",
+          },
+        ],
+        total: 1,
+      });
+
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderPanel();
+
+      await saveDraftAndWaitForTest(user);
+      await user.click(screen.getByTestId("automation-setup-draft-test"));
+
+      await waitFor(() =>
+        expect(AutomationService.dispatchServerDraft).toHaveBeenCalledTimes(1),
+      );
+      expect(
+        screen.getByTestId("automation-setup-draft-run"),
+      ).toHaveTextContent("AUTOMATIONS$DETAIL$PENDING");
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+
+      await waitFor(() =>
+        expect(
+          screen.getByTestId("automation-setup-draft-run"),
+        ).toHaveTextContent("AUTOMATIONS$DETAIL$SUCCESSFUL"),
+      );
+      expect(AutomationService.dispatchServerDraft).toHaveBeenCalledTimes(1);
+      const callsAtCompletion = vi.mocked(AutomationService.getAutomationRuns)
+        .mock.calls.length;
+
+      // Polling stops once every listed run is terminal.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(9000);
+      });
+      expect(AutomationService.getAutomationRuns).toHaveBeenCalledTimes(
+        callsAtCompletion,
+      );
+
+      // Terminal status survives Back to the draft status bar and reopening View test runs.
+      await user.click(screen.getByTestId("automation-setup-draft-runs-back"));
+      expect(
+        screen.getByTestId("automation-setup-draft-validity"),
+      ).toHaveTextContent("AUTOMATION_SETUP$LATEST_TEST_PASSED");
+
+      await user.click(screen.getByTestId("automation-setup-view-test-runs"));
+      expect(
+        screen.getByTestId("automation-setup-draft-run"),
+      ).toHaveTextContent("AUTOMATIONS$DETAIL$SUCCESSFUL");
+    });
+
+    it("updates an open draft test run row to FAILED with actionable output and stops polling", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      mockSavedDraftEcho();
+      vi.mocked(AutomationService.dispatchServerDraft).mockResolvedValue({
+        id: "run-fail-1",
+        automation_id: "auto-draft-1",
+        status: "PENDING" as never,
+        conversation_id: null,
+        bash_command_id: null,
+        error_detail: null,
+        started_at: "2026-01-01T00:00:00.000Z",
+        completed_at: null,
+      });
+      vi.mocked(AutomationService.getAutomationRuns).mockResolvedValue({
+        runs: [
+          {
+            id: "run-fail-1",
+            automation_id: "auto-draft-1",
+            status: "FAILED" as never,
+            conversation_id: null,
+            bash_command_id: "cmd-fail-1",
+            error_detail: "Custom script exited with status 1",
+            started_at: "2026-01-01T00:00:00.000Z",
+            completed_at: "2026-01-01T00:00:02.000Z",
+          },
+        ],
+        total: 1,
+      });
+
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderPanel();
+
+      await saveDraftAndWaitForTest(user);
+      await user.click(screen.getByTestId("automation-setup-draft-test"));
+
+      await waitFor(() =>
+        expect(
+          screen.getByTestId("automation-setup-draft-run"),
+        ).toHaveTextContent("AUTOMATIONS$DETAIL$PENDING"),
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+
+      await waitFor(() =>
+        expect(
+          screen.getByTestId("automation-setup-draft-run"),
+        ).toHaveTextContent("AUTOMATIONS$DETAIL$FAILED"),
+      );
+      expect(
+        screen.getByTestId("automation-setup-draft-runs-error"),
+      ).toHaveTextContent("Custom script exited with status 1");
+      expect(
+        screen.getByRole("button", { name: "AUTOMATIONS$DETAIL$LOGS_VIEW" }),
+      ).toBeInTheDocument();
+
+      const callsAtFailure = vi.mocked(AutomationService.getAutomationRuns).mock
+        .calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6000);
+      });
+      expect(AutomationService.getAutomationRuns).toHaveBeenCalledTimes(
+        callsAtFailure,
       );
     });
 

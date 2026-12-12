@@ -292,6 +292,7 @@ export interface AutomationRunStatusDetail {
 
 export interface AutomationRun {
   id: string;
+  automation_id?: string;
   status: AutomationRunStatus;
   conversation_id: string | null;
   /**
