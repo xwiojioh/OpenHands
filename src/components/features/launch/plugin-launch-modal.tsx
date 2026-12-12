@@ -201,12 +201,41 @@ export function PluginLaunchModal({
   const getPluginSourceInfo = (plugin: PluginSpec): string => {
     const { source } = plugin;
     if (source.startsWith("github:")) {
-      return source.replace("github:", "");
+      return source.slice("github:".length) || source;
     }
-    if (source.includes("github.com/")) {
-      return source.split("github.com/")[1]?.replace(".git", "") || source;
+
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(source);
+    } catch {
+      return source;
     }
-    return source;
+
+    if (
+      (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") ||
+      parsedUrl.host.toLowerCase() !== "github.com" ||
+      parsedUrl.username !== "" ||
+      parsedUrl.password !== "" ||
+      parsedUrl.search !== "" ||
+      parsedUrl.hash !== ""
+    ) {
+      return source;
+    }
+
+    const repoCoordinate = parsedUrl.pathname
+      .replace(/^\/+|\/+$/g, "")
+      .replace(/\.git$/, "");
+    const segments = repoCoordinate.split("/");
+    if (
+      segments.length !== 2 ||
+      segments.some(
+        (segment) => !segment || segment === "." || segment === "..",
+      )
+    ) {
+      return source;
+    }
+
+    return repoCoordinate;
   };
 
   const getUniqueSources = (): string[] => {
@@ -313,7 +342,7 @@ export function PluginLaunchModal({
                     <div className="font-medium">
                       {getPluginDisplayName(plugin)}
                     </div>
-                    <div className="text-xs text-contrast mt-1">
+                    <div className="text-xs text-contrast mt-1 break-words">
                       {getPluginSourceInfo(plugin)}
                       {plugin.repo_path && (
                         <span className="ml-1">/ {plugin.repo_path}</span>
@@ -402,7 +431,10 @@ export function PluginLaunchModal({
               onChange={(e) => setTrustConfirmed(e.target.checked)}
               className="mt-1 h-4 w-4 flex-shrink-0"
             />
-            <label htmlFor="trust-checkbox" className="text-sm text-contrast">
+            <label
+              htmlFor="trust-checkbox"
+              className="min-w-0 break-words text-sm text-contrast"
+            >
               {t(I18nKey.LAUNCH$TRUST_PLUGIN_CHECKBOX, {
                 sources: getUniqueSources().join(", "),
                 interpolation: { escapeValue: false },

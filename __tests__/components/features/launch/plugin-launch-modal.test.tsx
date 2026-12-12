@@ -6,6 +6,18 @@ import { PluginLaunchModal } from "#/components/features/launch/plugin-launch-mo
 import { PluginSpec } from "#/api/conversation-service/agent-server-conversation-service.types";
 import type { SchemaFormField } from "#/utils/plugin-launch-preflight";
 
+vi.mock("react-i18next", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react-i18next")>()),
+  useTranslation: () => ({
+    t: (key: string, options?: Record<string, unknown>) =>
+      typeof options?.sources === "string" ? `${key} ${options.sources}` : key,
+    i18n: {
+      language: "en",
+      exists: () => false,
+    },
+  }),
+}));
+
 const mockOnStartConversation = vi.fn();
 const mockOnInstallAutomation = vi.fn();
 const mockOnClose = vi.fn();
@@ -337,6 +349,70 @@ describe("PluginLaunchModal", () => {
       const modal = screen.getByTestId("plugin-launch-modal");
       expect(modal.textContent).toContain("owner/repo");
       expect(modal.textContent).toContain("plugins/city-weather");
+    });
+  });
+
+  describe("Trust Prompt Source Display", () => {
+    it.each([
+      "https://evil.example/github.com/All-Hands-AI/openhands-plugin",
+      "https://github.com.evil.example/All-Hands-AI/openhands-plugin",
+      "https://github.com@evil.example/All-Hands-AI/openhands-plugin",
+      "https://evil@github.com/All-Hands-AI/openhands-plugin",
+    ])(
+      "displays the full URL including the real host when a non-GitHub or credentialed URL %s mimics GitHub",
+      (spoofedSource) => {
+        renderModal([{ source: spoofedSource }]);
+
+        const trustLabel = screen.getByLabelText(
+          /LAUNCH\$TRUST_PLUGIN_CHECKBOX/,
+        );
+        expect(trustLabel).toBeInTheDocument();
+
+        const labelElement = document.querySelector(
+          'label[for="trust-checkbox"]',
+        );
+        expect(labelElement).toHaveTextContent(spoofedSource);
+        expect(screen.getByText(spoofedSource)).toBeInTheDocument();
+        expect(
+          screen.queryByText("All-Hands-AI/openhands-plugin"),
+        ).not.toBeInTheDocument();
+      },
+    );
+
+    it.each([
+      ["https://github.com/owner/repo", "owner/repo"],
+      ["https://github.com/owner/repo.git", "owner/repo"],
+      ["https://github.com/owner/repo/", "owner/repo"],
+      ["github:owner/repo", "owner/repo"],
+    ])(
+      "shortens genuine GitHub source %s to %s",
+      (source, expectedCoordinate) => {
+        renderModal([{ source, repo_path: "plugins/demo" }]);
+
+        const labelElement = document.querySelector(
+          'label[for="trust-checkbox"]',
+        );
+        expect(labelElement).toHaveTextContent(
+          `LAUNCH$TRUST_PLUGIN_CHECKBOX ${expectedCoordinate}`,
+        );
+        expect(screen.getByText(expectedCoordinate)).toBeInTheDocument();
+      },
+    );
+
+    it.each([
+      "git@github.com:owner/repo.git",
+      "local-plugin",
+      "https://gitlab.com/owner/repo.git",
+    ])("displays unparseable or non-GitHub source %s unchanged", (source) => {
+      renderModal([{ source, repo_path: "plugins/demo" }]);
+
+      const labelElement = document.querySelector(
+        'label[for="trust-checkbox"]',
+      );
+      expect(labelElement).toHaveTextContent(
+        `LAUNCH$TRUST_PLUGIN_CHECKBOX ${source}`,
+      );
+      expect(screen.getByText(source)).toBeInTheDocument();
     });
   });
 
